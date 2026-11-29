@@ -27,13 +27,22 @@
     recent: [],
   };
 
-  // Native Android helper (foreground service). Absent in a normal browser.
+  // Native Android helper (alarms + foreground service). Absent in a normal browser.
+  // The Android bridge has no registerPlugin(); plugins are called through nativePromise().
   let native = null;
+  let nativeInfo = 'not in the Android app';
   try {
-    if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
-      native = window.Capacitor.registerPlugin('Gong');
+    const cap = window.Capacitor;
+    if (cap && typeof cap.nativePromise === 'function' && cap.isNativePlatform && cap.isNativePlatform()) {
+      const call = (method) => (opts) => cap.nativePromise('Gong', method, opts || {});
+      native = {};
+      ['start', 'stop', 'setVolume', 'keepAwake', 'batteryStatus', 'requestBatteryExemption',
+        'openAppSettings', 'log', 'getLog', 'clearLog', 'test'].forEach((m) => { native[m] = call(m); });
+      nativeInfo = 'connected';
+    } else if (cap) {
+      nativeInfo = `Capacitor found but nativePromise=${typeof cap.nativePromise}, native=${cap.isNativePlatform ? cap.isNativePlatform() : 'n/a'}`;
     }
-  } catch (_) { native = null; }
+  } catch (e) { native = null; nativeInfo = `error: ${e && e.message}`; }
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -692,11 +701,21 @@
   els.test.addEventListener('click', testGong);
 
   // ---------- session log ----------
-  function logApp(msg) { if (native) native.log({ msg }).catch(() => {}); }
+  const JSLOG_KEY = 'gong-jslog';
+  function logApp(msg) {
+    try {
+      const lines = JSON.parse(localStorage.getItem(JSLOG_KEY) || '[]');
+      const d = new Date();
+      lines.push(`${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}  app: ${msg}`);
+      localStorage.setItem(JSLOG_KEY, JSON.stringify(lines.slice(-150)));
+    } catch (_) { /* ignore */ }
+    if (native) native.log({ msg }).catch(() => {});
+  }
   async function loadLog() {
-    els.logText.value = native
-      ? ((await native.getLog().catch(() => ({ text: '' }))).text || '(log is empty)')
-      : 'The log is only kept in the Android app.';
+    const nat = native ? ((await native.getLog().catch(() => ({ text: '(could not read native log)' }))).text || '') : '';
+    let js = '';
+    try { js = JSON.parse(localStorage.getItem(JSLOG_KEY) || '[]').join('\n'); } catch (_) { /* ignore */ }
+    els.logText.value = `[v${BUILD}] Android connection: ${nativeInfo}\n\n--- native (alarms) ---\n${nat || '(empty)'}\n\n--- app screen ---\n${js || '(empty)'}`;
     els.logText.scrollTop = els.logText.scrollHeight;
   }
   els.logCopy.addEventListener('click', async () => {
@@ -714,7 +733,7 @@
   // ---------- background ringing ----------
   function setBg(text) { els.bgStatus.textContent = text; }
   async function refreshBg() {
-    if (!native) { setBg('Not available in the browser. Install the Android app for background ringing.'); els.batteryBtn.hidden = true; els.appSettingsBtn.hidden = true; return; }
+    if (!native) { setBg(`Background ringing is NOT active (${nativeInfo}).`); els.batteryBtn.hidden = true; els.appSettingsBtn.hidden = true; return; }
     els.batteryBtn.hidden = false; els.appSettingsBtn.hidden = false;
     try {
       const r = await native.batteryStatus();
@@ -782,6 +801,7 @@
   renderAll();
   setMode(false);
   checkUpdate(false);
+  logApp(`app opened, v${BUILD}, Android connection: ${nativeInfo}`);
 
   if ('serviceWorker' in navigator && !native) {
     window.addEventListener('load', () => {
