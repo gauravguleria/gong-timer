@@ -120,6 +120,13 @@
         <input id="repeat" type="range" min="1" max="10" step="1" value="1">
       </label>
 
+      <p class="sub">Phone volume</p>
+      <div class="seg" id="forceOpts" role="radiogroup">
+        <button type="button" role="radio" data-force="on">Ignore it (always loud)</button>
+        <button type="button" role="radio" data-force="off">Follow phone volume</button>
+      </div>
+      <p class="hint">"Ignore" plays the gong on the alarm volume at full, so the volume slider above decides how loud it is. Your own alarm volume is put back afterwards.</p>
+
       <p class="sub">Screen while running</p>
       <div class="seg" id="screenOpts" role="radiogroup">
         <button type="button" role="radio" data-screen="on">Keep screen on</button>

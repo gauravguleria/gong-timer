@@ -22,6 +22,7 @@
     gap: 6,
     repeat: 1,
     keepScreen: true,
+    forceVolume: true,
     saved: [],
     recent: [],
   };
@@ -44,6 +45,7 @@
     versionText: $('versionText'), updateItem: $('updateItem'), updateState: $('updateState'), updateDownload: $('updateDownload'),
     partChips: $('partChips'), parts: $('parts'), totals: $('totalInfo'),
     volume: $('volume'), volOut: $('volOut'), gap: $('gap'), gapOut: $('gapOut'),
+    forceOpts: $('forceOpts'),
     repeat: $('repeat'), repOut: $('repOut'), test: $('testBtn'), screenOpts: $('screenOpts'),
     logText: $('logText'), logCopy: $('logCopy'), logClear: $('logClear'),
     bgStatus: $('bgStatus'), batteryBtn: $('batteryBtn'), appSettingsBtn: $('appSettingsBtn'),
@@ -221,6 +223,7 @@
   }
 
   async function testGong() {
+    if (native) { native.test({ volume: state.volume, force: state.forceVolume }).catch(() => {}); return; }
     const a = getAudio();
     await a.ready;
     if (!a.sample) return;
@@ -243,7 +246,7 @@
     try {
       if (native) {
         try {
-          const r = await native.start({ groups: buildGroups(), total: plan[plan.length - 1], volume: state.volume });
+          const r = await native.start({ groups: buildGroups(), total: plan[plan.length - 1], volume: state.volume, force: state.forceVolume });
           useNative = true;
           if (r && r.serviceError) setBg(`Alarms set. Keep-alive service failed: ${r.serviceError}`);
         } catch (e) {
@@ -640,6 +643,11 @@
     els.gapOut.textContent = `${state.gap} s`;
     els.repeat.value = state.repeat;
     els.repOut.textContent = `${state.repeat}×`;
+    els.forceOpts.querySelectorAll('button').forEach((b) => {
+      const on = (b.dataset.force === 'on') === state.forceVolume;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
     els.screenOpts.querySelectorAll('button').forEach((b) => {
       const on = (b.dataset.screen === 'on') === state.keepScreen;
       b.classList.toggle('on', on);
@@ -665,6 +673,13 @@
     els.repOut.textContent = `${state.repeat}×`;
     save();
     renderSummary();
+  });
+  els.forceOpts.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-force]');
+    if (!b) return;
+    state.forceVolume = b.dataset.force === 'on';
+    save();
+    renderSound();
   });
   els.screenOpts.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-screen]');

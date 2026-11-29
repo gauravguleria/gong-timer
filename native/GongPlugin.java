@@ -46,6 +46,8 @@ public class GongPlugin extends Plugin {
             return;
         }
         long total = call.getLong("total", 0L);
+        getContext().getSharedPreferences("gong", Context.MODE_PRIVATE).edit()
+                .putBoolean("force", Boolean.TRUE.equals(call.getBoolean("force", true))).apply();
         float volume = (float) (call.getDouble("volume", 100.0) / 100.0);
 
         GongLog.add(getContext(), "---- START " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
@@ -152,6 +154,20 @@ public class GongPlugin extends Plugin {
     @PluginMethod
     public void clearLog(PluginCall call) {
         GongLog.clear(getContext());
+        call.resolve();
+    }
+
+    /** Plays one gong through the same path as a real session (alarm stream, forced volume). */
+    @PluginMethod
+    public void test(PluginCall call) {
+        getContext().getSharedPreferences("gong", Context.MODE_PRIVATE).edit()
+                .putBoolean("force", Boolean.TRUE.equals(call.getBoolean("force", true))).apply();
+        GongService.volume = (float) (call.getDouble("volume", 100.0) / 100.0);
+        Intent intent = new Intent(getContext(), GongService.class);
+        intent.setAction("ring");
+        intent.putExtra("rel", new long[]{0L});
+        intent.putExtra("volume", GongService.volume);
+        ContextCompat.startForegroundService(getContext(), intent);
         call.resolve();
     }
 }

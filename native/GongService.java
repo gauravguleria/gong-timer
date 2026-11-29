@@ -7,7 +7,10 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.audiofx.LoudnessEnhancer;
 import android.os.Build;
@@ -86,12 +89,17 @@ public class GongService extends Service {
     }
 
     private void ring(long[] rel) {
+        raiseAlarmVolume();
         final long base = SystemClock.uptimeMillis();
         for (final long off : rel) {
             final MediaPlayer[] holder = new MediaPlayer[1];
             final Runnable prepare = new Runnable() {
                 @Override public void run() {
-                    holder[0] = MediaPlayer.create(GongService.this, R.raw.gong);
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(forceVolume() ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    holder[0] = MediaPlayer.create(GongService.this, R.raw.gong, attrs, AudioManager.AUDIO_SESSION_ID_GENERATE);
                     if (holder[0] != null) players.add(holder[0]);
                     else GongLog.add(GongService.this, "ERROR MediaPlayer.create returned null");
                 }
@@ -136,6 +144,38 @@ public class GongService extends Service {
         } catch (Exception e) {
             GongLog.add(this, "ERROR playing gong: " + e);
         }
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("gong", Context.MODE_PRIVATE);
+    }
+
+    private boolean forceVolume() {
+        return prefs().getBoolean("force", true);
+    }
+
+    /** Put the alarm stream at full so the app's own volume setting decides the loudness. */
+    private void raiseAlarmVolume() {
+        if (!forceVolume()) return;
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (prefs().getInt("orig_alarm", -1) < 0) {
+                prefs().edit().putInt("orig_alarm", am.getStreamVolume(AudioManager.STREAM_ALARM)).apply();
+            }
+            am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
+        } catch (Exception e) {
+            GongLog.add(this, "ERROR raising alarm volume: " + e);
+        }
+    }
+
+    private void restoreAlarmVolume() {
+        int orig = prefs().getInt("orig_alarm", -1);
+        if (orig < 0) return;
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            am.setStreamVolume(AudioManager.STREAM_ALARM, orig, 0);
+        } catch (Exception ignored) { }
+        prefs().edit().remove("orig_alarm").apply();
     }
 
     private void holdWakeLock(long ms) {
@@ -200,6 +240,7 @@ public class GongService extends Service {
         if (handler != null && endRunnable != null) handler.removeCallbacks(endRunnable);
         cancelPlayback();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        restoreAlarmVolume();
         stopForeground(true);
         stopSelf();
     }
@@ -208,6 +249,7 @@ public class GongService extends Service {
     public void onDestroy() {
         sessionActive = false;
         cancelPlayback();
+        restoreAlarmVolume();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();
     }
