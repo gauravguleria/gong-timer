@@ -61,10 +61,15 @@ public class GongService extends Service {
             sessionActive = true;
             volume = intent.getFloatExtra("volume", 1f);
             long total = intent.getLongExtra("total", 0L);
+            GongLog.add(this, "SERVICE start, session " + (total / 1000) + "s, volume " + volume);
             holdWakeLock(total + 120_000L);
             scheduleEnd(total + 40_000L);
         } else if ("ring".equals(action)) {
             long[] rel = intent.getLongArrayExtra("rel");
+            long due = intent.getLongExtra("due", 0L);
+            GongLog.add(this, "RING received, strikes=" + (rel == null ? 0 : rel.length)
+                    + (due > 0 ? ", late " + (System.currentTimeMillis() - due) + " ms" : "")
+                    + ", sessionActive=" + sessionActive);
             if (rel == null || rel.length == 0) return START_NOT_STICKY;
             long last = 0;
             for (long r : rel) last = Math.max(last, r);
@@ -88,6 +93,7 @@ public class GongService extends Service {
                 @Override public void run() {
                     holder[0] = MediaPlayer.create(GongService.this, R.raw.gong);
                     if (holder[0] != null) players.add(holder[0]);
+                    else GongLog.add(GongService.this, "ERROR MediaPlayer.create returned null");
                 }
             };
             Runnable strike = new Runnable() {
@@ -126,7 +132,10 @@ public class GongService extends Service {
                 }
             });
             mp.start();
-        } catch (Exception ignored) { /* keep the session going */ }
+            GongLog.add(this, "GONG played");
+        } catch (Exception e) {
+            GongLog.add(this, "ERROR playing gong: " + e);
+        }
     }
 
     private void holdWakeLock(long ms) {
@@ -186,6 +195,7 @@ public class GongService extends Service {
     }
 
     private void shutdown() {
+        GongLog.add(this, "SERVICE stop");
         sessionActive = false;
         if (handler != null && endRunnable != null) handler.removeCallbacks(endRunnable);
         cancelPlayback();

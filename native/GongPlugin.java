@@ -48,6 +48,8 @@ public class GongPlugin extends Plugin {
         long total = call.getLong("total", 0L);
         float volume = (float) (call.getDouble("volume", 100.0) / 100.0);
 
+        GongLog.add(getContext(), "---- START " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
+                + " (API " + Build.VERSION.SDK_INT + "), groups=" + groups.length + ", total=" + (total / 1000) + "s");
         try {
             GongAlarms.schedule(getContext(), groups);
         } catch (Exception e) {
@@ -73,6 +75,7 @@ public class GongPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
+        GongLog.add(getContext(), "STOP pressed, alarms cancelled");
         GongAlarms.cancelAll(getContext());
         Intent intent = new Intent(getContext(), GongService.class);
         intent.setAction("stop");
@@ -131,5 +134,24 @@ public class GongPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Could not open app settings");
         }
+    }
+
+    @PluginMethod
+    public void log(PluginCall call) {
+        GongLog.add(getContext(), "app: " + call.getString("msg", ""));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getLog(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("text", GongLog.read(getContext()));
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void clearLog(PluginCall call) {
+        GongLog.clear(getContext());
+        call.resolve();
     }
 }

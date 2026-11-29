@@ -45,6 +45,7 @@
     partChips: $('partChips'), parts: $('parts'), totals: $('totalInfo'),
     volume: $('volume'), volOut: $('volOut'), gap: $('gap'), gapOut: $('gapOut'),
     repeat: $('repeat'), repOut: $('repOut'), test: $('testBtn'), screenOpts: $('screenOpts'),
+    logText: $('logText'), logCopy: $('logCopy'), logClear: $('logClear'),
     bgStatus: $('bgStatus'), batteryBtn: $('batteryBtn'), appSettingsBtn: $('appSettingsBtn'),
     saveName: $('saveName'), saveInfo: $('saveInfo'), saveConfirm: $('saveConfirm'),
     wheels: {
@@ -262,6 +263,7 @@
     }
 
     rememberRecent();
+    logApp(`start pressed: total ${state.total}s, ${state.parts.length} part(s), ${plan.length} gong(s), native=${useNative}`);
     // the clock starts only now, after audio is ready, so the first number shown is the full time
     session = { out, plan, startAt: Date.now(), queued: 0, fired: 0, timerId: null, useNative };
     session.timerId = setInterval(tick, 200);
@@ -275,6 +277,7 @@
 
   function stop() {
     if (!isRunning()) return;
+    logApp('stop pressed');
     clearInterval(session.timerId);
     if (session.useNative && native) native.stop().catch(() => {});
     if (session.out) session.out.disconnect();   // silences anything still ringing
@@ -283,6 +286,7 @@
   }
 
   function finish() {
+    logApp('session finished');
     clearInterval(session.timerId);
     session = null;             // the last gong rings out; only the timer stops
     finishUi(true);
@@ -369,7 +373,7 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (isRunning()) { keepAwake(true); tick(); }
+    if (isRunning()) { logApp(`app visible again, ${session.fired}/${session.plan.length} gongs counted`); keepAwake(true); tick(); }
     if (audio && audio.ctx.state === 'suspended') audio.ctx.resume().catch(() => {});
   });
 
@@ -612,6 +616,7 @@
     els.sheet.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== name; });
     if (name === 'parts') { renderPartChips(); renderParts(); }
     if (name === 'settings') refreshBg();
+    if (name === 'log') loadLog();
     els.sheet.hidden = false;
     showScrim(true);
   }
@@ -670,6 +675,26 @@
     if (isRunning()) keepAwake(true);
   });
   els.test.addEventListener('click', testGong);
+
+  // ---------- session log ----------
+  function logApp(msg) { if (native) native.log({ msg }).catch(() => {}); }
+  async function loadLog() {
+    els.logText.value = native
+      ? ((await native.getLog().catch(() => ({ text: '' }))).text || '(log is empty)')
+      : 'The log is only kept in the Android app.';
+    els.logText.scrollTop = els.logText.scrollHeight;
+  }
+  els.logCopy.addEventListener('click', async () => {
+    const text = els.logText.value;
+    try { await navigator.clipboard.writeText(text); }
+    catch (_) { els.logText.select(); document.execCommand('copy'); }
+    els.logCopy.textContent = 'Copied';
+    setTimeout(() => { els.logCopy.textContent = 'Copy'; }, 1500);
+  });
+  els.logClear.addEventListener('click', async () => {
+    if (native) await native.clearLog().catch(() => {});
+    loadLog();
+  });
 
   // ---------- background ringing ----------
   function setBg(text) { els.bgStatus.textContent = text; }

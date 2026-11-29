@@ -16,10 +16,11 @@ final class GongAlarms {
 
     private GongAlarms() {}
 
-    private static PendingIntent ringIntent(Context c, int index, long[] rel, boolean create) {
+    private static PendingIntent ringIntent(Context c, int index, long[] rel, long due, boolean create) {
         Intent i = new Intent(c, GongService.class);
         i.setAction("ring");
         if (rel != null) i.putExtra("rel", rel);
+        i.putExtra("due", due);
         int flags = PendingIntent.FLAG_IMMUTABLE | (create ? PendingIntent.FLAG_UPDATE_CURRENT : PendingIntent.FLAG_NO_CREATE);
         if (Build.VERSION.SDK_INT >= 26) {
             return PendingIntent.getForegroundService(c, index, i, flags);
@@ -30,7 +31,7 @@ final class GongAlarms {
     static void cancelAll(Context c) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         for (int i = 0; i < MAX; i++) {
-            PendingIntent pi = ringIntent(c, i, null, false);
+            PendingIntent pi = ringIntent(c, i, null, 0L, false);
             if (pi != null) {
                 am.cancel(pi);
                 pi.cancel();
@@ -52,7 +53,8 @@ final class GongAlarms {
             long first = times[0];
             long[] rel = new long[times.length];
             for (int k = 0; k < times.length; k++) rel[k] = times[k] - first;
-            PendingIntent pi = ringIntent(c, g, rel, true);
+            PendingIntent pi = ringIntent(c, g, rel, now + first, true);
+            GongLog.add(c, "ALARM set #" + g + " in " + (first / 1000) + "s, strikes=" + times.length);
             am.setAlarmClock(new AlarmManager.AlarmClockInfo(now + first, show), pi);
         }
     }

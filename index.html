@@ -134,7 +134,19 @@
         <button id="appSettingsBtn" class="btn ghost" type="button">App settings</button>
       </div>
       <p class="hint">On Xiaomi, Redmi and POCO phones: open App settings → Battery saver → No restrictions, and turn on Autostart.</p>
+      <button class="btn ghost test-btn" type="button" data-open="log">View session log</button>
       <button class="btn primary done" type="button" data-close>Done</button>
+    </section>
+
+    <section data-panel="log" hidden>
+      <div class="sheet-head"><h2>Session log</h2></div>
+      <p class="hint">Records what the alarms did. If a gong is late or missing, tap Copy and send me this.</p>
+      <textarea id="logText" class="log-text" readonly spellcheck="false"></textarea>
+      <div class="two-btns">
+        <button id="logCopy" class="btn primary" type="button">Copy</button>
+        <button id="logClear" class="btn ghost" type="button">Clear</button>
+      </div>
+      <button class="btn ghost done" type="button" data-open="settings">Back</button>
     </section>
 
     <section data-panel="save" hidden>
