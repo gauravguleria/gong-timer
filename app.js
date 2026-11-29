@@ -45,6 +45,7 @@
     partChips: $('partChips'), parts: $('parts'), totals: $('totalInfo'),
     volume: $('volume'), volOut: $('volOut'), gap: $('gap'), gapOut: $('gapOut'),
     repeat: $('repeat'), repOut: $('repOut'), test: $('testBtn'), screenOpts: $('screenOpts'),
+    bgStatus: $('bgStatus'), batteryBtn: $('batteryBtn'), appSettingsBtn: $('appSettingsBtn'),
     saveName: $('saveName'), saveInfo: $('saveInfo'), saveConfirm: $('saveConfirm'),
     wheels: {
       h: document.querySelector('.wheel[data-unit="h"]'),
@@ -125,6 +126,19 @@
       }
     }
     return hits.sort((a, b) => a - b);
+  }
+
+  // Same strikes, grouped per part (each group becomes one alarm on the phone).
+  function buildGroups() {
+    const groups = [];
+    let t = 0;
+    for (let r = 0; r < state.repeat; r++) {
+      for (const p of state.parts) {
+        t += p.secs * 1000;
+        groups.push(Array.from({ length: p.strikes }, (_, k) => t + k * state.gap * 1000));
+      }
+    }
+    return groups;
   }
 
   // ---------- splitting the total ----------
@@ -228,9 +242,13 @@
     try {
       if (native) {
         try {
-          await native.start({ offsets: plan, volume: state.volume });
+          const r = await native.start({ groups: buildGroups(), total: plan[plan.length - 1], volume: state.volume });
           useNative = true;
-        } catch (_) { useNative = false; }
+          if (r && r.serviceError) setBg(`Alarms set. Keep-alive service failed: ${r.serviceError}`);
+        } catch (e) {
+          useNative = false;
+          alert(`Background ringing could not start (${(e && e.message) || e}). The gong will only ring while the app is open.`);
+        }
       }
       if (!useNative) {
         const a = getAudio();
@@ -593,6 +611,7 @@
     closeDrawer();
     els.sheet.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== name; });
     if (name === 'parts') { renderPartChips(); renderParts(); }
+    if (name === 'settings') refreshBg();
     els.sheet.hidden = false;
     showScrim(true);
   }
@@ -651,6 +670,23 @@
     if (isRunning()) keepAwake(true);
   });
   els.test.addEventListener('click', testGong);
+
+  // ---------- background ringing ----------
+  function setBg(text) { els.bgStatus.textContent = text; }
+  async function refreshBg() {
+    if (!native) { setBg('Not available in the browser. Install the Android app for background ringing.'); els.batteryBtn.hidden = true; els.appSettingsBtn.hidden = true; return; }
+    els.batteryBtn.hidden = false; els.appSettingsBtn.hidden = false;
+    try {
+      const r = await native.batteryStatus();
+      setBg(r.unrestricted
+        ? 'Ready: gongs are set as alarms and ring with the screen off. Battery: unrestricted.'
+        : 'Gongs ring with the screen off. For best reliability, allow this app to run in the background.');
+      els.batteryBtn.hidden = !!r.unrestricted;
+    } catch (_) { setBg('Gongs ring with the screen off.'); }
+  }
+  els.batteryBtn.addEventListener('click', () => { if (native) native.requestBatteryExemption().catch(() => {}); });
+  els.appSettingsBtn.addEventListener('click', () => { if (native) native.openAppSettings().catch(() => {}); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshBg(); });
 
   // ---------- updates ----------
   function setUpdateUi(text, available) {

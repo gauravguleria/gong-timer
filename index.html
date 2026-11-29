@@ -125,7 +125,15 @@
         <button type="button" role="radio" data-screen="on">Keep screen on</button>
         <button type="button" role="radio" data-screen="off">Let screen turn off</button>
       </div>
-      <p class="hint">Gongs ring either way, even with the screen off or the app in the background.</p>
+      <p class="hint">Gongs ring either way: each one is set as an alarm on your phone.</p>
+
+      <p class="sub">Background ringing</p>
+      <p id="bgStatus" class="hint"></p>
+      <div class="two-btns">
+        <button id="batteryBtn" class="btn ghost" type="button">Allow in background</button>
+        <button id="appSettingsBtn" class="btn ghost" type="button">App settings</button>
+      </div>
+      <p class="hint">On Xiaomi, Redmi and POCO phones: open App settings → Battery saver → No restrictions, and turn on Autostart.</p>
       <button class="btn primary done" type="button" data-close>Done</button>
     </section>
 

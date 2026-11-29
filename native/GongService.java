@@ -21,15 +21,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Rings the gong at exact times even when the screen is off or the app is in the background.
- * Runs as a foreground service holding a partial wake lock for the length of the session.
+ * Two jobs:
+ *  - "start": keeps the app alive in the foreground for the whole session (shows a notification).
+ *  - "ring":  fired by an alarm-clock alarm at the exact time; plays that part's gongs.
+ * The alarms, not this service, are what guarantee the gongs ring with the screen off.
  */
 public class GongService extends Service {
     static final String CHANNEL = "gong_session";
     static volatile float volume = 1f;   // 1.0 = 100%, up to 3.0
+    static volatile boolean sessionActive = false;
 
     private Handler handler;
     private PowerManager.WakeLock wakeLock;
+    private Runnable endRunnable;
     private final List<Runnable> pending = new ArrayList<>();
     private final List<MediaPlayer> players = new ArrayList<>();
     private final List<LoudnessEnhancer> enhancers = new ArrayList<>();
@@ -41,38 +45,46 @@ public class GongService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || "stop".equals(intent.getAction())) {
+        if (handler == null) handler = new Handler(Looper.getMainLooper());
+        String action = intent == null ? null : intent.getAction();
+
+        if (action == null || "stop".equals(action)) {
             shutdown();
             return START_NOT_STICKY;
         }
 
         startInForeground();
-        cancelAll();
 
-        long[] offsets = intent.getLongArrayExtra("offsets");
-        volume = intent.getFloatExtra("volume", 1f);
-        if (offsets == null || offsets.length == 0) {
-            shutdown();
-            return START_NOT_STICKY;
+        if ("start".equals(action)) {
+            // keep the app process alive for the whole session
+            cancelPlayback();
+            sessionActive = true;
+            volume = intent.getFloatExtra("volume", 1f);
+            long total = intent.getLongExtra("total", 0L);
+            holdWakeLock(total + 120_000L);
+            scheduleEnd(total + 40_000L);
+        } else if ("ring".equals(action)) {
+            long[] rel = intent.getLongArrayExtra("rel");
+            if (rel == null || rel.length == 0) return START_NOT_STICKY;
+            long last = 0;
+            for (long r : rel) last = Math.max(last, r);
+
+            if (!sessionActive) {
+                // service was restarted by the alarm: stay alive just long enough to ring
+                volume = intent.getFloatExtra("volume", volume);
+                scheduleEnd(last + 30_000L);
+            }
+            holdWakeLock(last + 60_000L);
+            ring(rel);
         }
+        return START_NOT_STICKY;
+    }
 
-        long last = 0;
-        for (long o : offsets) last = Math.max(last, o);
-
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        if (wakeLock == null) {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "gongtimer:session");
-        }
-        if (wakeLock.isHeld()) wakeLock.release();
-        wakeLock.acquire(last + 90_000L);
-
-        handler = new Handler(Looper.getMainLooper());
+    private void ring(long[] rel) {
         final long base = SystemClock.uptimeMillis();
-
-        for (final long off : offsets) {
-            // prepare the player a little early so the strike starts exactly on time
+        for (final long off : rel) {
             final MediaPlayer[] holder = new MediaPlayer[1];
-            Runnable prepare = new Runnable() {
+            final Runnable prepare = new Runnable() {
                 @Override public void run() {
                     holder[0] = MediaPlayer.create(GongService.this, R.raw.gong);
                     if (holder[0] != null) players.add(holder[0]);
@@ -86,17 +98,10 @@ public class GongService extends Service {
             };
             pending.add(prepare);
             pending.add(strike);
-            handler.postAtTime(prepare, base + Math.max(0, off - 4000));
+            // the first gong plays immediately; later ones are prepared just ahead of time
+            if (off > 4000) handler.postAtTime(prepare, base + off - 4000);
             handler.postAtTime(strike, base + off);
         }
-
-        Runnable end = new Runnable() {
-            @Override public void run() { shutdown(); }
-        };
-        pending.add(end);
-        handler.postAtTime(end, base + last + 25_000L);
-
-        return START_NOT_STICKY;
     }
 
     private void play(MediaPlayer mp) {
@@ -124,6 +129,23 @@ public class GongService extends Service {
         } catch (Exception ignored) { /* keep the session going */ }
     }
 
+    private void holdWakeLock(long ms) {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (wakeLock == null) {
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "gongtimer:session");
+            wakeLock.setReferenceCounted(false);
+        }
+        wakeLock.acquire(ms);
+    }
+
+    private void scheduleEnd(long afterMs) {
+        if (endRunnable != null) handler.removeCallbacks(endRunnable);
+        endRunnable = new Runnable() {
+            @Override public void run() { shutdown(); }
+        };
+        handler.postDelayed(endRunnable, afterMs);
+    }
+
     private void startInForeground() {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
@@ -147,15 +169,11 @@ public class GongService extends Service {
         }
     }
 
-    private void cancelAll() {
+    private void cancelPlayback() {
         if (handler != null) {
             for (Runnable r : pending) handler.removeCallbacks(r);
         }
         pending.clear();
-        releasePlayers();
-    }
-
-    private void releasePlayers() {
         for (MediaPlayer m : new ArrayList<>(players)) {
             try { m.stop(); } catch (Exception ignored) { }
             try { m.release(); } catch (Exception ignored) { }
@@ -168,7 +186,9 @@ public class GongService extends Service {
     }
 
     private void shutdown() {
-        cancelAll();
+        sessionActive = false;
+        if (handler != null && endRunnable != null) handler.removeCallbacks(endRunnable);
+        cancelPlayback();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         stopForeground(true);
         stopSelf();
@@ -176,7 +196,8 @@ public class GongService extends Service {
 
     @Override
     public void onDestroy() {
-        cancelAll();
+        sessionActive = false;
+        cancelPlayback();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();
     }

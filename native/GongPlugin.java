@@ -1,45 +1,79 @@
 package com.gauravguleria.gongtimer;
 
+import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.WindowManager;
 
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import org.json.JSONArray;
+
 @CapacitorPlugin(name = "Gong")
 public class GongPlugin extends Plugin {
 
+    /**
+     * groups: [[ms, ms, ...], ...]  one list per part, strike times in ms from now.
+     * total:  length of the whole session in ms.
+     */
     @PluginMethod
     public void start(PluginCall call) {
-        JSArray arr = call.getArray("offsets");
+        JSArray arr = call.getArray("groups");
         if (arr == null || arr.length() == 0) {
             call.reject("No gong times given");
             return;
         }
-        long[] offsets = new long[arr.length()];
+        long[][] groups;
         try {
-            for (int i = 0; i < offsets.length; i++) offsets[i] = arr.getLong(i);
+            groups = new long[arr.length()][];
+            for (int g = 0; g < groups.length; g++) {
+                JSONArray one = arr.getJSONArray(g);
+                groups[g] = new long[one.length()];
+                for (int k = 0; k < one.length(); k++) groups[g][k] = one.getLong(k);
+            }
         } catch (Exception e) {
-            call.reject("Bad gong times");
+            call.reject("Bad gong times: " + e.getMessage());
             return;
         }
+        long total = call.getLong("total", 0L);
         float volume = (float) (call.getDouble("volume", 100.0) / 100.0);
 
-        Intent intent = new Intent(getContext(), GongService.class);
-        intent.setAction("start");
-        intent.putExtra("offsets", offsets);
-        intent.putExtra("volume", volume);
-        ContextCompat.startForegroundService(getContext(), intent);
+        try {
+            GongAlarms.schedule(getContext(), groups);
+        } catch (Exception e) {
+            call.reject("Could not set alarms: " + e.getMessage());
+            return;
+        }
+
+        try {
+            Intent intent = new Intent(getContext(), GongService.class);
+            intent.setAction("start");
+            intent.putExtra("total", total);
+            intent.putExtra("volume", volume);
+            ContextCompat.startForegroundService(getContext(), intent);
+        } catch (Exception e) {
+            // alarms are already set and will still ring; only the keep-alive service failed
+            JSObject o = new JSObject();
+            o.put("serviceError", String.valueOf(e.getMessage()));
+            call.resolve(o);
+            return;
+        }
         call.resolve();
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
+        GongAlarms.cancelAll(getContext());
         Intent intent = new Intent(getContext(), GongService.class);
         intent.setAction("stop");
         getContext().startService(intent);
@@ -62,5 +96,40 @@ public class GongPlugin extends Plugin {
             }
         });
         call.resolve();
+    }
+
+    @PluginMethod
+    public void batteryStatus(PluginCall call) {
+        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        boolean ok = Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+        JSObject o = new JSObject();
+        o.put("unrestricted", ok);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void requestBatteryExemption(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            i.setData(Uri.parse("package:" + getContext().getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open battery settings");
+        }
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(Uri.parse("package:" + getContext().getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open app settings");
+        }
     }
 }

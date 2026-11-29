@@ -48,7 +48,10 @@ jobs:
           perms = ('    <uses-permission android:name="android.permission.WAKE_LOCK" />\n'
                    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
                    '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n'
-                   '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n')
+                   '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n'
+                   '    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n'
+                   '    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />\n'
+                   '    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />\n')
           m = m.replace('<application', perms + '    <application', 1)
           svc = '        <service android:name=".GongService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n'
           m = m.replace('</application>', svc + '    </application>', 1)
