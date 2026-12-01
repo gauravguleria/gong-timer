@@ -31,7 +31,6 @@ import java.util.List;
  */
 public class GongService extends Service {
     static final String CHANNEL = "gong_session";
-    static volatile float volume = 1f;   // 1.0 = 100%, up to 3.0
     static volatile boolean sessionActive = false;
 
     private Handler handler;
@@ -55,17 +54,24 @@ public class GongService extends Service {
             shutdown();
             return START_NOT_STICKY;
         }
+        if ("stop_all".equals(action)) {
+            // "Stop" tapped on the notification: cancel every remaining gong
+            GongLog.add(this, "STOP from notification, alarms cancelled");
+            GongAlarms.cancelAll(this);
+            prefs().edit().remove("session_end").apply();
+            shutdown();
+            return START_NOT_STICKY;
+        }
 
         startInForeground();
 
         if ("start".equals(action)) {
             // keep the app process alive for the whole session
+            // No wake lock here: the alarms wake the phone for each gong, so the CPU can sleep in between.
             cancelPlayback();
             sessionActive = true;
-            volume = intent.getFloatExtra("volume", 1f);
             long total = intent.getLongExtra("total", 0L);
-            GongLog.add(this, "SERVICE start, session " + (total / 1000) + "s, volume " + volume);
-            holdWakeLock(total + 120_000L);
+            GongLog.add(this, "SERVICE start, session " + (total / 1000) + "s, volume " + volume());
             scheduleEnd(total + 40_000L);
         } else if ("ring".equals(action)) {
             long[] rel = intent.getLongArrayExtra("rel");
@@ -79,7 +85,6 @@ public class GongService extends Service {
 
             if (!sessionActive) {
                 // service was restarted by the alarm: stay alive just long enough to ring
-                volume = intent.getFloatExtra("volume", volume);
                 scheduleEnd(last + 30_000L);
             }
             holdWakeLock(last + 60_000L);
@@ -121,7 +126,7 @@ public class GongService extends Service {
     private void play(MediaPlayer mp) {
         if (mp == null) return;
         try {
-            float v = volume;
+            float v = volume();
             if (v <= 1f) {
                 mp.setVolume(v, v);
             } else {
@@ -150,6 +155,11 @@ public class GongService extends Service {
         return getSharedPreferences("gong", Context.MODE_PRIVATE);
     }
 
+    /** Volume is stored, so it survives Android killing and restarting the app mid-session. */
+    private float volume() {
+        return prefs().getFloat("volume", 1f);
+    }
+
     private boolean forceVolume() {
         return prefs().getBoolean("force", true);
     }
@@ -169,13 +179,19 @@ public class GongService extends Service {
     }
 
     private void restoreAlarmVolume() {
-        int orig = prefs().getInt("orig_alarm", -1);
+        restoreAlarmVolume(this);
+    }
+
+    /** Put the user's own alarm volume back. Also called when the app opens, in case the app was killed. */
+    static void restoreAlarmVolume(Context c) {
+        SharedPreferences p = c.getSharedPreferences("gong", Context.MODE_PRIVATE);
+        int orig = p.getInt("orig_alarm", -1);
         if (orig < 0) return;
         try {
-            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
             am.setStreamVolume(AudioManager.STREAM_ALARM, orig, 0);
         } catch (Exception ignored) { }
-        prefs().edit().remove("orig_alarm").apply();
+        p.edit().remove("orig_alarm").apply();
     }
 
     private void holdWakeLock(long ms) {
@@ -205,11 +221,15 @@ public class GongService extends Service {
         Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        Intent stopAll = new Intent(this, GongService.class);
+        stopAll.setAction("stop_all");
+        PendingIntent stopPi = PendingIntent.getService(this, 200, stopAll, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = b.setContentTitle("Gong Timer")
                 .setContentText("Session running")
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentIntent(pi)
                 .setOngoing(true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop session", stopPi)
                 .build();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);

@@ -20,7 +20,12 @@ final class GongLog {
         return new File(c.getFilesDir(), "gong.log");
     }
 
+    static boolean enabled(Context c) {
+        return c.getSharedPreferences("gong", Context.MODE_PRIVATE).getBoolean("log_on", true);
+    }
+
     static synchronized void add(Context c, String msg) {
+        if (!enabled(c)) return;
         try {
             File f = file(c);
             if (f.length() > MAX) {

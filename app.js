@@ -20,7 +20,7 @@
     parts: [{ secs: 15 * 60, strikes: 1 }],
     volume: 100,
     gap: 6,
-    repeat: 1,
+    logOn: true,
     keepScreen: true,
     forceVolume: true,
     saved: [],
@@ -37,7 +37,7 @@
       const call = (method) => (opts) => cap.nativePromise('Gong', method, opts || {});
       native = {};
       ['start', 'stop', 'setVolume', 'keepAwake', 'batteryStatus', 'requestBatteryExemption',
-        'openAppSettings', 'log', 'getLog', 'clearLog', 'test'].forEach((m) => { native[m] = call(m); });
+        'openAppSettings', 'log', 'getLog', 'clearLog', 'test', 'status', 'setLogging'].forEach((m) => { native[m] = call(m); });
       nativeInfo = 'connected';
     } else if (cap) {
       nativeInfo = `Capacitor found but nativePromise=${typeof cap.nativePromise}, native=${cap.isNativePlatform ? cap.isNativePlatform() : 'n/a'}`;
@@ -55,7 +55,7 @@
     partChips: $('partChips'), parts: $('parts'), totals: $('totalInfo'),
     volume: $('volume'), volOut: $('volOut'), gap: $('gap'), gapOut: $('gapOut'),
     forceOpts: $('forceOpts'),
-    repeat: $('repeat'), repOut: $('repOut'), test: $('testBtn'), screenOpts: $('screenOpts'),
+    test: $('testBtn'), logOpts: $('logOpts'), toast: $('toast'), toastText: $('toastText'), toastUndo: $('toastUndo'), screenOpts: $('screenOpts'),
     logText: $('logText'), logCopy: $('logCopy'), logClear: $('logClear'),
     bgStatus: $('bgStatus'), batteryBtn: $('batteryBtn'), appSettingsBtn: $('appSettingsBtn'),
     saveName: $('saveName'), saveInfo: $('saveInfo'), saveConfirm: $('saveConfirm'),
@@ -78,6 +78,10 @@
   let latest = null;    // { build, url } of the newest release
 
   // ---------- storage ----------
+  function clampNum(v, lo, hi, def) {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def;
+  }
   function load() {
     let saved = null;
     try {
@@ -98,6 +102,11 @@
     s.saved = (Array.isArray(s.saved) ? s.saved : []).slice(0, MAX_SAVED).map((x) => ({
       id: x.id, name: String(x.name || 'Session').slice(0, 24), total: x.total, parts: clean(x.parts),
     })).filter((x) => x.parts.length);
+    delete s.repeat;   // removed: it silently multiplied the whole session
+    s.volume = clampNum(s.volume, 10, 300, 100);
+    s.gap = clampNum(s.gap, 2, 15, 6);
+    s.logOn = s.logOn !== false;
+    if (!s.session || !Array.isArray(s.session.plan) || !s.session.plan.length) s.session = null;
     s.recent = (Array.isArray(s.recent) ? s.recent : []).slice(0, MAX_RECENT).map((x) => ({
       total: x.total, parts: clean(x.parts),
     })).filter((x) => x.parts.length);
@@ -126,16 +135,20 @@
   const sig = (parts) => JSON.stringify(parts.map((p) => [p.secs, p.strikes]));
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const totalGongs = (parts) => parts.reduce((t, p) => t + p.strikes, 0);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // e.g. "15:00 ×1" or "30:00 ×1 · 45:00 ×2": when each part's gongs ring, counted from Start
+  function scheduleText(parts) {
+    let t = 0;
+    return parts.map((p) => { t += p.secs; return `${fmtSecs(t)} ×${p.strikes}`; }).join(' · ');
+  }
 
   // Every strike as milliseconds from Start. A part's gongs ring when its time is up.
   function buildPlan() {
     const hits = [];
     let t = 0;
-    for (let r = 0; r < state.repeat; r++) {
-      for (const p of state.parts) {
-        t += p.secs * 1000;
-        for (let k = 0; k < p.strikes; k++) hits.push(t + k * state.gap * 1000);
-      }
+    for (const p of state.parts) {
+      t += p.secs * 1000;
+      for (let k = 0; k < p.strikes; k++) hits.push(t + k * state.gap * 1000);
     }
     return hits.sort((a, b) => a - b);
   }
@@ -144,11 +157,9 @@
   function buildGroups() {
     const groups = [];
     let t = 0;
-    for (let r = 0; r < state.repeat; r++) {
-      for (const p of state.parts) {
-        t += p.secs * 1000;
-        groups.push(Array.from({ length: p.strikes }, (_, k) => t + k * state.gap * 1000));
-      }
+    for (const p of state.parts) {
+      t += p.secs * 1000;
+      groups.push(Array.from({ length: p.strikes }, (_, k) => t + k * state.gap * 1000));
     }
     return groups;
   }
@@ -245,6 +256,7 @@
   // ---------- session ----------
   async function start() {
     if (isRunning() || starting || state.total === 0) return;
+    clearTimeout(toastTimer); els.toast.hidden = true;
     const plan = buildPlan();
     if (!plan.length) return;
 
@@ -279,6 +291,7 @@
     // the clock starts only now, after audio is ready, so the first number shown is the full time
     session = { out, plan, startAt: Date.now(), queued: 0, fired: 0, timerId: null, useNative };
     session.timerId = setInterval(tick, 200);
+    persistSession();
 
     setMode(true);
     document.body.classList.add('is-running');
@@ -294,6 +307,7 @@
     if (session.useNative && native) native.stop().catch(() => {});
     if (session.out) session.out.disconnect();   // silences anything still ringing
     session = null;
+    persistSession();
     finishUi(false);
   }
 
@@ -301,7 +315,49 @@
     logApp('session finished');
     clearInterval(session.timerId);
     session = null;             // the last gong rings out; only the timer stops
+    persistSession();
     finishUi(true);
+  }
+
+  // The session is saved, so if Android closes the app mid-session it comes back still running.
+  function persistSession() {
+    state.session = session && session.useNative ? { startAt: session.startAt, plan: session.plan } : null;
+    save();
+  }
+
+  function resumeSession(saved) {
+    const now = Date.now();
+    session = {
+      out: null, plan: saved.plan, startAt: saved.startAt, queued: saved.plan.length,
+      fired: saved.plan.filter((t) => saved.startAt + t <= now).length, timerId: null, useNative: true,
+    };
+    session.timerId = setInterval(tick, 200);
+    setMode(true);
+    document.body.classList.add('is-running');
+    renderFab();
+    keepAwake(true);
+    logApp(`session resumed after app restart, ${session.fired}/${session.plan.length} gongs already rung`);
+    tick();
+  }
+
+  // Stopped from the notification (or ended while the app was closed): tidy up the screen.
+  function endedElsewhere() {
+    if (!session) return;
+    logApp('session was stopped outside the app');
+    clearInterval(session.timerId);
+    session = null;
+    persistSession();
+    finishUi(false);
+  }
+
+  async function syncWithNative() {
+    if (!native) return;
+    const saved = state.session;
+    let active = false;
+    try { active = !!(await native.status()).active; } catch (_) { return; }
+    if (isRunning()) { if (session.useNative && !active) endedElsewhere(); return; }
+    if (saved && active) resumeSession(saved);
+    else if (saved) { state.session = null; save(); }
   }
 
   function setMode(running) {
@@ -386,6 +442,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     if (isRunning()) { logApp(`app visible again, ${session.fired}/${session.plan.length} gongs counted`); keepAwake(true); tick(); }
+    syncWithNative();
     if (audio && audio.ctx.state === 'suspended') audio.ctx.resume().catch(() => {});
   });
 
@@ -536,7 +593,7 @@
 
   // ---------- summary + saved / recent lists ----------
   function renderSummary() {
-    els.partsSummary.textContent = `${plural(state.parts.length, 'part')} · ${plural(totalGongs(state.parts), 'gong')}`;
+    els.partsSummary.textContent = state.total ? `Gongs at ${scheduleText(state.parts)}` : 'Set a time above';
     const plan = buildPlan();
     const total = plan.length ? plan[plan.length - 1] : 0;
     els.totals.textContent = plan.length ? `${fmt(total)} · ${plural(plan.length, 'gong')}` : '';
@@ -546,17 +603,17 @@
   function itemRow(item, kind, i) {
     const current = item.total === state.total && sig(item.parts) === sig(state.parts);
     const title = kind === 'saved' ? item.name : fmtLong(item.total);
-    const sub = `${plural(item.parts.length, 'part')} · ${plural(totalGongs(item.parts), 'gong')}`;
-    const action = kind === 'saved'
-      ? `<button class="mini" data-act="del" aria-label="Delete">×</button>`
-      : `<button class="mini" data-act="star" aria-label="Save">☆</button>`;
+    const star = kind === 'recent' ? '<button class="mini" data-act="star" type="button" aria-label="Save">☆</button>' : '';
     return `<li class="item${current ? ' current' : ''}" data-kind="${kind}" data-i="${i}">
       <button class="item-main" data-act="use" type="button">
-        <span class="item-name">${title.replace(/</g, '&lt;')}</span>
-        <span class="item-sub">${sub}</span>
+        <span class="item-name">${esc(title)}</span>
+        <span class="item-sub">Gongs at ${esc(scheduleText(item.parts))}</span>
       </button>
-      <span class="item-time">${fmtLong(item.total)}</span>
-      ${action}
+      ${kind === 'saved' ? `<span class="item-time">${fmtLong(item.total)}</span>` : ''}
+      ${star}
+      <button class="mini del" data-act="del" type="button" aria-label="Delete">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M9 7V4h6v3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
     </li>`;
   }
 
@@ -593,16 +650,43 @@
     if (!item) return;
     switch (btn.dataset.act) {
       case 'use': applyItem(item); break;
-      case 'del': state.saved.splice(Number(li.dataset.i), 1); save(); renderLists(); break;
+      case 'del': {
+        const idx = Number(li.dataset.i);
+        const [removed] = list.splice(idx, 1);
+        save();
+        renderLists();
+        showUndo(`Deleted ${li.dataset.kind === 'saved' ? `"${removed.name}"` : 'recent session'}`, () => {
+          list.splice(Math.min(idx, list.length), 0, removed);
+          save();
+          renderLists();
+        });
+        break;
+      }
       case 'star': openSave(item); break;
     }
+  });
+
+  // ---------- undo toast ----------
+  let undoFn = null;
+  let toastTimer = null;
+  function showUndo(text, fn) {
+    undoFn = fn;
+    els.toastText.textContent = text;
+    els.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { els.toast.hidden = true; undoFn = null; }, 5000);
+  }
+  els.toastUndo.addEventListener('click', () => {
+    if (undoFn) undoFn();
+    undoFn = null;
+    els.toast.hidden = true;
   });
 
   // ---------- save dialog ----------
   let toSave = null;
   function openSave(item) {
     toSave = item || { total: state.total, parts: structuredClone(state.parts) };
-    els.saveInfo.textContent = `${fmtLong(toSave.total)} · ${plural(toSave.parts.length, 'part')} · ${plural(totalGongs(toSave.parts), 'gong')}`;
+    els.saveInfo.textContent = `${fmtLong(toSave.total)} · gongs at ${scheduleText(toSave.parts)}`;
     els.saveName.value = '';
     openSheet('save');
     setTimeout(() => els.saveName.focus(), 250);
@@ -650,8 +734,11 @@
     els.volOut.textContent = `${state.volume}%`;
     els.gap.value = state.gap;
     els.gapOut.textContent = `${state.gap} s`;
-    els.repeat.value = state.repeat;
-    els.repOut.textContent = `${state.repeat}×`;
+    els.logOpts.querySelectorAll('button').forEach((b) => {
+      const on = (b.dataset.log === 'on') === state.logOn;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
     els.forceOpts.querySelectorAll('button').forEach((b) => {
       const on = (b.dataset.force === 'on') === state.forceVolume;
       b.classList.toggle('on', on);
@@ -677,11 +764,16 @@
     save();
     renderSummary();
   });
-  els.repeat.addEventListener('input', () => {
-    state.repeat = Number(els.repeat.value);
-    els.repOut.textContent = `${state.repeat}×`;
+  els.logOpts.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-log]');
+    if (!b) return;
+    const on = b.dataset.log === 'on';
+    if (!on) logApp('logging turned off');
+    state.logOn = on;
     save();
-    renderSummary();
+    if (native) native.setLogging({ on }).catch(() => {});
+    if (on) logApp('logging turned on');
+    renderSound();
   });
   els.forceOpts.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-force]');
@@ -703,6 +795,7 @@
   // ---------- session log ----------
   const JSLOG_KEY = 'gong-jslog';
   function logApp(msg) {
+    if (!state.logOn) return;
     try {
       const lines = JSON.parse(localStorage.getItem(JSLOG_KEY) || '[]');
       const d = new Date();
@@ -801,6 +894,8 @@
   renderAll();
   setMode(false);
   checkUpdate(false);
+  if (native) native.setLogging({ on: state.logOn }).catch(() => {});
+  syncWithNative();
   logApp(`app opened, v${BUILD}, Android connection: ${nativeInfo}`);
 
   if ('serviceWorker' in navigator && !native) {

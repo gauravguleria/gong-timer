@@ -36,7 +36,7 @@
         </div>
         <div class="picker-labels"><span>hours</span><span>minutes</span><span>seconds</span></div>
         <button id="partsBtn" class="parts-btn editable" type="button">
-          <span id="partsSummary">1 part · 1 gong</span>
+          <span id="partsSummary">Gongs at 15:00 ×1</span>
           <span class="chev" aria-hidden="true">›</span>
         </button>
       </div>
@@ -69,6 +69,11 @@
       <ul id="recentList" class="list"></ul>
     </section>
   </main>
+
+  <div id="toast" class="toast" hidden role="status">
+    <span id="toastText"></span>
+    <button id="toastUndo" class="link-btn" type="button">Undo</button>
+  </div>
 
   <button id="fab" class="fab" type="button" aria-label="Start"></button>
 
@@ -115,10 +120,6 @@
         <span class="field-top">Gap between gongs in a part <output id="gapOut">6 s</output></span>
         <input id="gap" type="range" min="2" max="15" step="1" value="6">
       </label>
-      <label class="field editable">
-        <span class="field-top">Repeat the whole session <output id="repOut">1×</output></span>
-        <input id="repeat" type="range" min="1" max="10" step="1" value="1">
-      </label>
 
       <p class="sub">Phone volume</p>
       <div class="seg" id="forceOpts" role="radiogroup">
@@ -140,7 +141,12 @@
         <button id="batteryBtn" class="btn ghost" type="button">Allow in background</button>
         <button id="appSettingsBtn" class="btn ghost" type="button">App settings</button>
       </div>
-      <p class="hint">On Xiaomi, Redmi and POCO phones: open App settings → Battery saver → No restrictions, and turn on Autostart.</p>
+      <p class="hint">On OnePlus: App settings → Battery usage → turn on "Allow background activity". On Xiaomi/Redmi: Battery saver → No restrictions, and Autostart on.</p>
+      <p class="sub">Session log</p>
+      <div class="seg" id="logOpts" role="radiogroup">
+        <button type="button" role="radio" data-log="on">Log on</button>
+        <button type="button" role="radio" data-log="off">Log off</button>
+      </div>
       <button class="btn ghost test-btn" type="button" data-open="log">View session log</button>
       <button class="btn primary done" type="button" data-close>Done</button>
     </section>

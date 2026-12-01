@@ -2,6 +2,7 @@ package com.gauravguleria.gongtimer;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
@@ -21,6 +22,34 @@ import org.json.JSONArray;
 
 @CapacitorPlugin(name = "Gong")
 public class GongPlugin extends Plugin {
+
+    private SharedPreferences prefs() {
+        return getContext().getSharedPreferences("gong", Context.MODE_PRIVATE);
+    }
+
+    private boolean sessionActive() {
+        return prefs().getLong("session_end", 0L) > System.currentTimeMillis();
+    }
+
+    @Override
+    public void load() {
+        // if the app was killed mid-session, the alarm volume may still be at full: put it back
+        if (!sessionActive()) GongService.restoreAlarmVolume(getContext());
+    }
+
+    /** Whether a session is still scheduled (false after Stop, including Stop on the notification). */
+    @PluginMethod
+    public void status(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("active", sessionActive());
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void setLogging(PluginCall call) {
+        prefs().edit().putBoolean("log_on", Boolean.TRUE.equals(call.getBoolean("on", true))).apply();
+        call.resolve();
+    }
 
     /**
      * groups: [[ms, ms, ...], ...]  one list per part, strike times in ms from now.
@@ -45,10 +74,14 @@ public class GongPlugin extends Plugin {
             call.reject("Bad gong times: " + e.getMessage());
             return;
         }
-        long total = call.getLong("total", 0L);
-        getContext().getSharedPreferences("gong", Context.MODE_PRIVATE).edit()
-                .putBoolean("force", Boolean.TRUE.equals(call.getBoolean("force", true))).apply();
+        // getLong() returns the default for numbers that fit in an int, so read it as a double
+        long total = (long) (double) call.getDouble("total", 0.0);
         float volume = (float) (call.getDouble("volume", 100.0) / 100.0);
+        prefs().edit()
+                .putBoolean("force", Boolean.TRUE.equals(call.getBoolean("force", true)))
+                .putFloat("volume", volume)
+                .putLong("session_end", System.currentTimeMillis() + total + 30_000L)
+                .apply();
 
         GongLog.add(getContext(), "---- START " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + "), groups=" + groups.length + ", total=" + (total / 1000) + "s");
@@ -63,7 +96,6 @@ public class GongPlugin extends Plugin {
             Intent intent = new Intent(getContext(), GongService.class);
             intent.setAction("start");
             intent.putExtra("total", total);
-            intent.putExtra("volume", volume);
             ContextCompat.startForegroundService(getContext(), intent);
         } catch (Exception e) {
             // alarms are already set and will still ring; only the keep-alive service failed
@@ -79,6 +111,7 @@ public class GongPlugin extends Plugin {
     public void stop(PluginCall call) {
         GongLog.add(getContext(), "STOP pressed, alarms cancelled");
         GongAlarms.cancelAll(getContext());
+        prefs().edit().remove("session_end").apply();
         Intent intent = new Intent(getContext(), GongService.class);
         intent.setAction("stop");
         getContext().startService(intent);
@@ -87,7 +120,7 @@ public class GongPlugin extends Plugin {
 
     @PluginMethod
     public void setVolume(PluginCall call) {
-        GongService.volume = (float) (call.getDouble("volume", 100.0) / 100.0);
+        prefs().edit().putFloat("volume", (float) (call.getDouble("volume", 100.0) / 100.0)).apply();
         call.resolve();
     }
 
@@ -160,13 +193,13 @@ public class GongPlugin extends Plugin {
     /** Plays one gong through the same path as a real session (alarm stream, forced volume). */
     @PluginMethod
     public void test(PluginCall call) {
-        getContext().getSharedPreferences("gong", Context.MODE_PRIVATE).edit()
-                .putBoolean("force", Boolean.TRUE.equals(call.getBoolean("force", true))).apply();
-        GongService.volume = (float) (call.getDouble("volume", 100.0) / 100.0);
+        prefs().edit()
+                .putBoolean("force", Boolean.TRUE.equals(call.getBoolean("force", true)))
+                .putFloat("volume", (float) (call.getDouble("volume", 100.0) / 100.0))
+                .apply();
         Intent intent = new Intent(getContext(), GongService.class);
         intent.setAction("ring");
         intent.putExtra("rel", new long[]{0L});
-        intent.putExtra("volume", GongService.volume);
         ContextCompat.startForegroundService(getContext(), intent);
         call.resolve();
     }
